@@ -1,7 +1,9 @@
+import "reflect-metadata";
 import { DataSource } from 'typeorm';
 import { config } from './env';
 import { User } from '../entities/User';
 import path from 'path';
+
 
 export const AppDataSource = new DataSource({
     type: 'mysql',

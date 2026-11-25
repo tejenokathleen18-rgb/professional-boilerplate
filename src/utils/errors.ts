@@ -19,6 +19,12 @@ export class AppError extends Error {
     }
 }
 
+export class BadRequestError extends Error {
+     constructor(message: string) {
+        super(message);
+        this.name = 'BadRequestError';
+     }
+}
 export class NotFoundError extends AppError {
     constructor(resource: string, id?: string | number) {
         const message = id 
