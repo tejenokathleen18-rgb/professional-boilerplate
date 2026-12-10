@@ -2,6 +2,7 @@
 import 'reflect-metadata';
 import express from 'express';
 
+
 import { config } from './config/env';
 import { AppDataSource } from './config/data-source';
 import { logger } from './utils/logger';
@@ -13,6 +14,7 @@ import {
 } from './middleware/security';
 
 import { requestLoggingMiddleware } from './middleware/requestLogger';
+
 import {
     errorHandler,
     notFoundHandler
@@ -21,6 +23,7 @@ import {
 import { userRoutes } from './routes/userRoutes';
 import { healthRoutes } from './routes/healthRoutes';
 import { authRoutes } from './routes/authRoutes';
+import taskRoutes from './routes/taskRoutes';
 
 const app = express();
 
@@ -42,11 +45,13 @@ app.use(requestLoggingMiddleware);
 app.use('/health', healthRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/tasks', taskRoutes);
 
 // Error handling
 app.use(notFoundHandler);
 app.use(errorHandler);
 
+// Start server
 const startServer = async () => {
     try {
         // Initialize database
