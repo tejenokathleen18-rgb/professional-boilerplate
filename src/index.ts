@@ -24,9 +24,9 @@ import { userRoutes } from './routes/userRoutes';
 import { healthRoutes } from './routes/healthRoutes';
 import { authRoutes } from './routes/authRoutes';
 import taskRoutes from './routes/taskRoutes';
+import { EmailService } from './services/emailservice';
 
 const app = express();
-
 app.set('trust proxy', 1);
 
 // Security middleware
