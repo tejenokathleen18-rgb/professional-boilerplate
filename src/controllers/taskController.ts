@@ -77,11 +77,15 @@ export class TaskController {
                 });
             }
 
-          const task = await TaskService.findById(
-                taskId,
-                userId,
-                isAdmin
-            );
+            const tasks = await TaskService.findAll(userId, isAdmin);
+            const task = tasks.find((item) => item.id === taskId);
+
+            if (!task) {
+                return res.status(404).json({
+                    success: false,
+                    message: 'Task not found.',
+                });
+            }
 
             return res.status(200).json({
                 success: true,

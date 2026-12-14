@@ -1,9 +1,21 @@
 import nodemailer from 'nodemailer';
-import { config } from '../config/env';
 import { createLogger } from '../utils/logger';
 import { InternalError } from '../utils/errors';
 
 const logger = createLogger('EmailService');
+const configuredPort = Number(process.env.SMTP_PORT ?? process.env.EMAIL_PORT ?? 587);
+const emailConfig = {
+  host: process.env.SMTP_HOST ?? process.env.EMAIL_HOST,
+  port: Number.isFinite(configuredPort) ? configuredPort : 587,
+  user: process.env.SMTP_USER ?? process.env.EMAIL_USER,
+  pass: process.env.SMTP_PASS ?? process.env.EMAIL_PASS,
+  from:
+    process.env.SMTP_FROM ??
+    process.env.EMAIL_FROM ??
+    process.env.SMTP_USER ??
+    process.env.EMAIL_USER,
+};
+const frontendUrl = process.env.FRONTEND_URL ?? '';
 
 interface SendEmailOptions {
   to: string;
@@ -12,12 +24,12 @@ interface SendEmailOptions {
 }
 
 const transporter = nodemailer.createTransport({
-  host: config.email.host,
-  port: config.email.port,
-  secure: config.email.port === 465,
+  host: emailConfig.host,
+  port: emailConfig.port,
+  secure: emailConfig.port === 465,
   auth: {
-    user: config.email.user,
-    pass: config.email.pass,
+    user: emailConfig.user,
+    pass: emailConfig.pass,
   },
 });
 
@@ -31,7 +43,7 @@ export class EmailService {
    * Send verification email
    */
   static async sendVerificationEmail(email: string, token: string): Promise<void> {
-    const verificationLink = `${config.frontendUrl}/verify-email?token=${token}`;
+    const verificationLink = `${frontendUrl}/verify-email?token=${token}`;
 
     const html = `
       <!DOCTYPE html>
@@ -85,7 +97,7 @@ export class EmailService {
    * Send password reset email
    */
   static async sendPasswordResetEmail(email: string, token: string): Promise<void> {
-    const resetLink = `${config.frontendUrl}/reset-password?token=${token}`;
+    const resetLink = `${frontendUrl}/reset-password?token=${token}`;
 
     const html = `
       <!DOCTYPE html>
@@ -150,7 +162,7 @@ export class EmailService {
   private static async sendEmail(options: SendEmailOptions) {
     try {
       const info = await transporter.sendMail({
-        from: `"Your App" <${config.email.from}>`,
+        from: emailConfig.from ? `"Your App" <${emailConfig.from}>` : 'Your App',
         to: options.to,
         subject: options.subject,
         html: options.html,
@@ -163,7 +175,7 @@ export class EmailService {
       });
 
       // For Ethereal, log the preview URL
-      if (config.email.host === 'smtp.ethereal.email') {
+      if (emailConfig.host === 'smtp.ethereal.email') {
         const previewUrl = nodemailer.getTestMessageUrl(info);
         logger.info('📧 Ethereal preview URL', { previewUrl });
       }
