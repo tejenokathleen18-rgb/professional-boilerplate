@@ -1,13 +1,21 @@
+
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcrypt';
 import { AppDataSource } from '../config/data-source';
 import { User } from '../entities/User';
 import { UnauthorizedError } from '../utils/errors';
-import { config } from '../config/env';
 import { createLogger } from '../utils/logger';
 
 const logger = createLogger('AuthService');
 const userRepository = AppDataSource.getRepository(User);
+
+function getJwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error('JWT_SECRET is not configured');
+  }
+  return secret;
+}
 
 interface LoginInput {
   email: string;
@@ -19,14 +27,20 @@ interface TokenPayload {
   email: string;
 }
 
+
 interface AuthResponse {
   token: string;
   user: {
     id: number;
     email: string;
     name: string;
+    role: 'admin' | 'user';
+    isActive: boolean;
+    isVerified: boolean;
+    createdAt: Date;
   };
 }
+
 
 export class AuthService {
 
@@ -46,6 +60,7 @@ export class AuthService {
         password: true,
         isActive: true,
         isVerified: true,
+        role: true,
       },
     });
 
@@ -88,9 +103,9 @@ export class AuthService {
 
     const token = jwt.sign(
       tokenPayload,
-      config.jwt.secret,
+      getJwtSecret(),
       {
-        expiresIn: config.jwt.expiresIn,
+        expiresIn: (process.env.JWT_EXPIRES_IN || '1h') as jwt.SignOptions['expiresIn'],
       }
     );
 
@@ -106,6 +121,10 @@ export class AuthService {
         id: user.id,
         email: user.email,
         name: user.name,
+        role: user.role,
+        isActive: user.isActive,
+        isVerified: user.isVerified,
+        createdAt: user.createdAt,
       },
     };
   }
@@ -117,7 +136,7 @@ export class AuthService {
     try {
       const decoded = jwt.verify(
         token,
-        config.jwt.secret
+        getJwtSecret()
       ) as TokenPayload;
 
       return decoded;
@@ -136,21 +155,25 @@ export class AuthService {
   }
 
   /**
-   * Get user from JWT token
+   * Get current user from JWT token
    */
   static async getUserFromToken(token: string): Promise<User> {
     const decoded = await this.verifyToken(token);
 
     const user = await userRepository.findOne({
       where: { id: decoded.userId },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        isActive: true,
-        isVerified: true,
-        createdAt: true,
-      },
+      
+select: {
+  id: true,
+  email: true,
+  name: true,
+  password: true,
+  isActive: true,
+  isVerified: true,
+  role: true,
+  createdAt: true,
+},
+
     });
 
     if (!user) {

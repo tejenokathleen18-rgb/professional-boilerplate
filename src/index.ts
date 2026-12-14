@@ -3,9 +3,11 @@ import 'reflect-metadata';
 import express from 'express';
 
 
-import { config } from './config/env';
+import './config/env';
 import { AppDataSource } from './config/data-source';
 import { logger } from './utils/logger';
+import compression from 'compression';
+
 
 import {
     helmetMiddleware,
@@ -27,7 +29,10 @@ import taskRoutes from './routes/taskRoutes';
 import { EmailService } from './services/emailservice';
 
 const app = express();
+const port = Number(process.env.PORT) || 3000;
+const environment = process.env.NODE_ENV || 'development';
 app.set('trust proxy', 1);
+app.use(compression());  // Compress all responses
 
 // Security middleware
 app.use(helmetMiddleware);
@@ -60,16 +65,16 @@ const startServer = async () => {
         logger.info('✅ Database connected successfully');
 
         // Run migrations in production
-        if (config.isProd) {
+        if (environment === 'production') {
             await AppDataSource.runMigrations();
             logger.info('✅ Migrations executed');
         }
 
         // Start Express server
-        const server = app.listen(config.port, () => {
-            logger.info(`🚀 Server running on port ${config.port}`);
-            logger.info(`📝 Environment: ${config.env}`);
-            logger.info(`🔗 Healthcheck: http://localhost:${config.port}/health`);
+        const server = app.listen(port, () => {
+            logger.info(`🚀 Server running on port ${port}`);
+            logger.info(`📝 Environment: ${environment}`);
+            logger.info(`🔗 Healthcheck: http://localhost:${port}/health`);
         });
 
         // Graceful shutdown

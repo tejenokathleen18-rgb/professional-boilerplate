@@ -1,10 +1,16 @@
+
 import {
   Entity,
   PrimaryGeneratedColumn,
   Column,
   CreateDateColumn,
-  UpdateDateColumn
+  UpdateDateColumn,
+  ManyToOne,
+  JoinColumn,
+  Index
 } from 'typeorm';
+
+import { User } from './User';
 
 export enum TaskPriority {
   LOW = 'Low',
@@ -19,6 +25,9 @@ export enum TaskStatus {
 }
 
 @Entity('tasks')
+@Index(['createdBy'])
+@Index(['assignedTo'])
+@Index(['status'])
 export class Task {
 
   @PrimaryGeneratedColumn()
@@ -47,13 +56,32 @@ export class Task {
   @Column({ type: 'date', nullable: true })
   dueDate!: string | null;
 
-  // User who created the task
+  // TASK CREATOR
   @Column({ type: 'int' })
   createdBy!: number;
 
-  // User assigned to the task
+  @ManyToOne(() => User, {
+    onDelete: 'RESTRICT'
+  })
+  @JoinColumn({
+    name: 'createdBy',
+    referencedColumnName: 'id'
+  })
+  creator!: User;
+
+  // ASSIGNED USER
   @Column({ type: 'int', nullable: true })
   assignedTo!: number | null;
+
+  @ManyToOne(() => User, {
+    nullable: true,
+    onDelete: 'SET NULL'
+  })
+  @JoinColumn({
+    name: 'assignedTo',
+    referencedColumnName: 'id'
+  })
+  assignee!: User | null;
 
   @CreateDateColumn()
   createdAt!: Date;

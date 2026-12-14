@@ -1,418 +1,300 @@
-
 import { Request, Response } from 'express';
-import { AppDataSource } from '../config/data-source';
-import { Task } from '../entities/Task';
-import { User } from '../entities/User';
+import { TaskService } from '../services/taskService';
 
-type AuthenticatedRequest = Omit<Request, 'user'> & {
+type AuthenticatedRequest = Request & {
     user?: {
         id: number;
+        userId: number;
+        email: string;
         role: string;
     };
 };
 
-const taskRepository = () => AppDataSource.getRepository(Task);
-const userRepository = () => AppDataSource.getRepository(User);
-
-const isAdmin = (req: AuthenticatedRequest): boolean =>
-    req.user?.role?.toLowerCase() === 'admin';
-
-const isValidId = (id: number): boolean =>
-    Number.isInteger(id) && id > 0;
-
-const parseDueDate = (value: unknown): string | null | undefined => {
-    if (value === undefined) return undefined;
-    if (value === null || value === '') return null;
-
-    if (typeof value !== 'string' ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-        return undefined;
+// CHECK AUTHENTICATED USER
+const getUser = (req: AuthenticatedRequest) => {
+    if (!req.user) {
+        throw new Error('Authentication required.');
     }
 
-    const date = new Date(`${value}T00:00:00.000Z`);
-
-    if (Number.isNaN(date.getTime()) ||
-        date.toISOString().slice(0, 10) !== value) {
-        return undefined;
-    }
-
-    return value;
+    return {
+        id: req.user.id,
+        isAdmin: req.user.role.toLowerCase() === 'admin',
+    };
 };
 
-// GET ALL TASKS
-export const getTasks = async (
-    req: Request,
-    res: Response
-): Promise<void> => {
-    try {
-        const authReq = req as AuthenticatedRequest;
+// HANDLE ERRORS
+const handleError = (res: Response, error: unknown) => {
+    const message =
+        error instanceof Error ? error.message : 'Something went wrong.';
 
-        if (!authReq.user) {
-            res.status(401).json({ message: 'Unauthorized.' });
-            return;
+    const statusCode =
+        message === 'Authentication required.' ? 401 :
+        message.includes('not found') ? 404 :
+        message.includes('not authorized') ? 403 : 500;
+
+    return res.status(statusCode).json({
+        success: false,
+        message,
+    });
+};
+
+export class TaskController {
+
+    // GET ALL TASKS
+    static async getAllTasks(
+        req: AuthenticatedRequest,
+        res: Response
+    ) {
+        try {
+            const { id, isAdmin } = getUser(req);
+
+            const tasks = await TaskService.findAll(id, isAdmin);
+
+            return res.status(200).json({
+                success: true,
+                count: tasks.length,
+                tasks,
+            });
+
+        } catch (error) {
+            return handleError(res, error);
         }
-
-        const tasks = await taskRepository().find({
-            where: isAdmin(authReq)
-                ? {}
-                : { createdBy: authReq.user.id },
-            order: { createdAt: 'DESC' }
-        });
-
-        res.status(200).json(tasks);
-
-    } catch (error) {
-        console.error('Get tasks error:', error);
-        res.status(500).json({
-            message: 'Failed to retrieve tasks.'
-        });
     }
-};
 
+    // GET TASK BY ID
+    static async getTaskById(
+        req: AuthenticatedRequest,
+        res: Response
+    ) {
+        try {
+            const { id: userId, isAdmin } = getUser(req);
+            const taskId = Number(req.params.id);
+
+            if (!Number.isInteger(taskId) || taskId <= 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid task ID.',
+                });
+            }
+
+          const task = await TaskService.findById(
+                taskId,
+                userId,
+                isAdmin
+            );
+
+            return res.status(200).json({
+                success: true,
+                task,
+            });
+
+        } catch (error) {
+            return handleError(res, error);
+        }
+    }
+
+    // CREATE TASK
+    
 // CREATE TASK
-export const createTask = async (
-    req: Request,
+static async createTask(
+    req: AuthenticatedRequest,
     res: Response
-): Promise<void> => {
+) {
     try {
-        const authReq = req as AuthenticatedRequest;
+        const { id: userId, isAdmin } = getUser(req);
 
-        if (!authReq.user) {
-            res.status(401).json({ message: 'Unauthorized.' });
-            return;
-        }
-
-        const body = req.body ?? {};
-
-        if (
-            typeof body.title !== 'string' ||
-            !body.title.trim() ||
-            typeof body.priority !== 'string' ||
-            typeof body.status !== 'string'
-        ) {
-            res.status(400).json({
-                message: 'Title, priority, and status are required.'
-            });
-            return;
-        }
-
-        const assignedTo = body.assignedTo == null
-            ? null
-            : Number(body.assignedTo);
-
-        if (assignedTo !== null && !isValidId(assignedTo)) {
-            res.status(400).json({
-                message: 'Invalid assigned user ID.'
-            });
-            return;
-        }
-
-        if (
-            !isAdmin(authReq) &&
-            assignedTo !== null &&
-            assignedTo !== authReq.user.id
-        ) {
-            res.status(403).json({
-                message: 'You can only assign tasks to yourself.'
-            });
-            return;
-        }
-
-        if (assignedTo !== null) {
-            const user = await userRepository().findOneBy({
-                id: assignedTo
-            });
-
-            if (!user || !user.isActive) {
-                res.status(404).json({
-                    message: 'Assigned user not found or inactive.'
-                });
-                return;
-            }
-        }
-
-        const dueDate = parseDueDate(body.dueDate);
-
-        if (dueDate === undefined) {
-            res.status(400).json({
-                message: 'Invalid due date. Use YYYY-MM-DD.'
-            });
-            return;
-        }
-
-        const task = taskRepository().create({
-            title: body.title.trim(),
-            description: body.description ?? null,
-            priority: body.priority,
-            status: body.status,
-            dueDate: dueDate ?? null,
-            createdBy: authReq.user.id,
+        const {
+            title,
+            description,
+            status,
+            priority,
+            dueDate,
             assignedTo
-        });
+        } = req.body;
 
-        await taskRepository().save(task);
+        if (
+            typeof title !== 'string' ||
+            !title.trim()
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: 'Task title is required.',
+            });
+        }
 
-        res.status(201).json({
+        const task = await TaskService.create(
+            {
+                title: title.trim(),
+                description,
+                status,
+                priority,
+                dueDate,
+                assignedTo: isAdmin && assignedTo
+                    ? Number(assignedTo)
+                    : null,
+            },
+            userId,
+            isAdmin
+        );
+
+        return res.status(201).json({
+            success: true,
             message: 'Task created successfully.',
-            task
+            task,
         });
 
     } catch (error) {
-        console.error('Create task error:', error);
-        res.status(500).json({
-            message: 'Failed to create task.'
-        });
+        return handleError(res, error);
     }
-};
+}
 
-// UPDATE TASK
-export const updateTask = async (
-    req: Request,
-    res: Response
-): Promise<void> => {
-    try {
-        const authReq = req as AuthenticatedRequest;
 
-        if (!authReq.user) {
-            res.status(401).json({ message: 'Unauthorized.' });
-            return;
-        }
+    // UPDATE TASK
+    static async updateTask(
+        req: AuthenticatedRequest,
+        res: Response
+    ) {
+        try {
+            const { id: userId, isAdmin } = getUser(req);
+            const taskId = Number(req.params.id);
 
-        const id = Number(req.params.id);
-
-        if (!isValidId(id)) {
-            res.status(400).json({
-                message: 'Invalid task ID.'
-            });
-            return;
-        }
-
-        const body = req.body ?? {};
-
-        const task = await taskRepository().findOneBy(
-            isAdmin(authReq)
-                ? { id }
-                : { id, createdBy: authReq.user.id }
-        );
-
-        if (!task) {
-            res.status(404).json({
-                message: 'Task not found.'
-            });
-            return;
-        }
-
-        if (
-            body.title !== undefined &&
-            (typeof body.title !== 'string' || !body.title.trim())
-        ) {
-            res.status(400).json({
-                message: 'Title cannot be empty.'
-            });
-            return;
-        }
-
-        if (
-            !isAdmin(authReq) &&
-            body.assignedTo != null &&
-            Number(body.assignedTo) !== authReq.user.id
-        ) {
-            res.status(403).json({
-                message: 'You can only assign tasks to yourself.'
-            });
-            return;
-        }
-
-        if (body.assignedTo !== undefined) {
-            const assignedTo = body.assignedTo == null
-                ? null
-                : Number(body.assignedTo);
-
-            if (assignedTo !== null) {
-                if (!isValidId(assignedTo)) {
-                    res.status(400).json({
-                        message: 'Invalid assigned user ID.'
-                    });
-                    return;
-                }
-
-                const user = await userRepository().findOneBy({
-                    id: assignedTo
+            if (!Number.isInteger(taskId) || taskId <= 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid task ID.',
                 });
-
-                if (!user || !user.isActive) {
-                    res.status(404).json({
-                        message: 'Assigned user not found or inactive.'
-                    });
-                    return;
-                }
             }
 
-            task.assignedTo = assignedTo;
-        }
+            const task = await TaskService.update(
+                taskId,
+                req.body,
+                userId,
+                isAdmin
+            );
 
-        if (body.title !== undefined) {
-            task.title = body.title.trim();
-        }
+            return res.status(200).json({
+                success: true,
+                message: 'Task updated successfully.',
+                task,
+            });
 
-        if (body.description !== undefined) {
-            task.description = body.description;
+        } catch (error) {
+            return handleError(res, error);
         }
+    }
 
-        if (body.priority !== undefined) {
-            if (typeof body.priority !== 'string') {
-                res.status(400).json({
-                    message: 'Invalid priority.'
+    // DELETE TASK
+    static async deleteTask(
+        req: AuthenticatedRequest,
+        res: Response
+    ) {
+        try {
+            const { id: userId, isAdmin } = getUser(req);
+            const taskId = Number(req.params.id);
+
+            if (!Number.isInteger(taskId) || taskId <= 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid task ID.',
                 });
-                return;
-            }
-            task.priority = body.priority;
-        }
-
-        if (body.status !== undefined) {
-            if (typeof body.status !== 'string') {
-                res.status(400).json({
-                    message: 'Invalid status.'
-                });
-                return;
-            }
-            task.status = body.status;
-        }
-
-        if (body.dueDate !== undefined) {
-            const dueDate = parseDueDate(body.dueDate);
-
-            if (dueDate === undefined) {
-                res.status(400).json({
-                    message: 'Invalid due date. Use YYYY-MM-DD.'
-                });
-                return;
             }
 
-            task.dueDate = dueDate;
+            await TaskService.delete(
+                taskId,
+                userId,
+                isAdmin
+            );
+
+            return res.status(200).json({
+                success: true,
+                message: 'Task deleted successfully.',
+            });
+
+        } catch (error) {
+            return handleError(res, error);
         }
-
-        await taskRepository().save(task);
-
-        res.status(200).json({
-            message: 'Task updated successfully.',
-            task
-        });
-
-    } catch (error) {
-        console.error('Update task error:', error);
-        res.status(500).json({
-            message: 'Failed to update task.'
-        });
     }
-};
 
-// DELETE TASK
-export const deleteTask = async (
-    req: Request,
-    res: Response
-): Promise<void> => {
-    try {
-        const authReq = req as AuthenticatedRequest;
+    // UPDATE TASK STATUS
+    static async updateTaskStatus(
+        req: AuthenticatedRequest,
+        res: Response
+    ) {
+        try {
+            const { id: userId, isAdmin } = getUser(req);
+            const taskId = Number(req.params.id);
+            const { status } = req.body;
 
-        if (!authReq.user) {
-            res.status(401).json({ message: 'Unauthorized.' });
-            return;
-        }
+            if (!Number.isInteger(taskId) || taskId <= 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid task ID.',
+                });
+            }
 
-        const id = Number(req.params.id);
+            if (!status || typeof status !== 'string') {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Status is required.',
+                });
+            }
 
-        if (!isValidId(id)) {
-            res.status(400).json({
-                message: 'Invalid task ID.'
+            const task = await TaskService.updateStatus(
+                taskId,
+                status,
+                userId,
+                isAdmin
+            );
+
+            return res.status(200).json({
+                success: true,
+                message: 'Task status updated successfully.',
+                task,
             });
-            return;
+
+        } catch (error) {
+            return handleError(res, error);
         }
-
-        const task = await taskRepository().findOneBy(
-            isAdmin(authReq)
-                ? { id }
-                : { id, createdBy: authReq.user.id }
-        );
-
-        if (!task) {
-            res.status(404).json({
-                message: 'Task not found.'
-            });
-            return;
-        }
-
-        await taskRepository().remove(task);
-
-        res.status(200).json({
-            message: 'Task deleted successfully.'
-        });
-
-    } catch (error) {
-        console.error('Delete task error:', error);
-        res.status(500).json({
-            message: 'Failed to delete task.'
-        });
     }
-};
 
-// UPDATE TASK STATUS
-export const updateTaskStatus = async (
-    req: Request,
-    res: Response
-): Promise<void> => {
-    try {
-        const authReq = req as AuthenticatedRequest;
+    // GET TASKS BY USER ID (ADMIN ONLY)
+    static async getTasksByUser(
+        req: AuthenticatedRequest,
+        res: Response
+    ) {
+        try {
+            const { id: userId, isAdmin } = getUser(req);
 
-        if (!authReq.user) {
-            res.status(401).json({ message: 'Unauthorized.' });
-            return;
-        }
+            if (!isAdmin) {
+                return res.status(403).json({
+                    success: false,
+                    message: 'Admin access required.',
+                });
+            }
 
-        const id = Number(req.params.id);
+            const targetUserId = Number(req.params.userId);
 
-        if (!isValidId(id)) {
-            res.status(400).json({
-                message: 'Invalid task ID.'
+            if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid user ID.',
+                });
+            }
+
+            const tasks = await TaskService.findByUser(
+                targetUserId,
+                userId,
+                isAdmin
+            );
+
+            return res.status(200).json({
+                success: true,
+                count: tasks.length,
+                tasks,
             });
-            return;
+
+        } catch (error) {
+            return handleError(res, error);
         }
-
-        const { status } = req.body ?? {};
-
-        if (typeof status !== 'string' || !status.trim()) {
-            res.status(400).json({
-                message: 'A valid task status is required.'
-            });
-            return;
-        }
-
-        const task = await taskRepository().findOneBy(
-            isAdmin(authReq)
-                ? { id }
-                : { id, createdBy: authReq.user.id }
-        );
-
-        if (!task) {
-            res.status(404).json({
-                message: 'Task not found.'
-            });
-            return;
-        }
-
-        task.status = status as typeof task.status;
-
-        await taskRepository().save(task);
-
-        res.status(200).json({
-            message: 'Task status updated successfully.',
-            task
-        });
-
-    } catch (error) {
-        console.error('Update task status error:', error);
-        res.status(500).json({
-            message: 'Failed to update task status.'
-        });
     }
-};
+}   

@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { createLogger } from '../utils/logger';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 
 const requestLogger = createLogger('HTTP');
 
@@ -9,7 +9,7 @@ export const requestLoggingMiddleware = (
     res: Response,
     next: NextFunction
 ) => {
-    const requestId = (req.headers['x-request-id'] as string) || uuidv4();
+    const requestId = (req.headers['x-request-id'] as string) || randomUUID();
     req.headers['x-request-id'] = requestId;
     
     const startTime = Date.now();
